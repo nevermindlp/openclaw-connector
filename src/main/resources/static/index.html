@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OpenClaw Connector — 对话</title>
+  <style>
+    :root {
+      --bg: #141518;
+      --surface: #1e1f24;
+      --border: #2d2f36;
+      --text: #e8e8ea;
+      --muted: #9b9ba3;
+      --accent: #3b82f6;
+      --user-bubble: #2563eb;
+      --asst-bubble: #2a2d35;
+      --ok: #4ade80;
+      --err: #f87171;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      color: var(--text);
+      background: var(--bg);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; max-width: 720px; margin-inline: auto; }
+    header {
+      padding: 0.75rem 1rem;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+    }
+    header h1 { font-size: 1rem; font-weight: 600; margin: 0 0 0.35rem; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; font-size: 0.8rem; }
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      padding: 0.35rem 0.65rem;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.8rem;
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.secondary { background: #4b5563; }
+    button.ghost { background: transparent; color: var(--muted); border: 1px solid var(--border); }
+    #connPill {
+      font-size: 0.75rem;
+      padding: 0.2rem 0.5rem;
+      border-radius: 999px;
+      background: #3f2528;
+      color: var(--err);
+    }
+    #connPill.ready { background: #1a3224; color: var(--ok); }
+    #connPill.ws { background: #332d1a; color: #fbbf24; }
+    .field-row { display: flex; gap: 0.5rem; align-items: center; margin-top: 0.5rem; flex-wrap: wrap; }
+    .field-row label { color: var(--muted); min-width: 5rem; }
+    .field-row input {
+      flex: 1 1 200px;
+      min-width: 0;
+      padding: 0.35rem 0.5rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 0.8rem;
+    }
+    #chatScroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+    }
+    .msg {
+      max-width: 92%;
+      padding: 0.55rem 0.75rem;
+      border-radius: 12px;
+      font-size: 0.9rem;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .msg.user { align-self: flex-end; background: var(--user-bubble); color: #fff; }
+    .msg.assistant { align-self: flex-start; background: var(--asst-bubble); border: 1px solid var(--border); }
+    .msg.system { align-self: center; font-size: 0.75rem; color: var(--muted); max-width: 100%; text-align: center; }
+    .msg.streaming { opacity: 0.92; border-style: dashed; }
+    .meta { font-size: 0.7rem; color: var(--muted); margin-bottom: 0.15rem; }
+    #composer {
+      padding: 0.65rem 1rem 1rem;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+    }
+    #composer textarea {
+      width: 100%;
+      min-height: 44px;
+      max-height: 160px;
+      resize: vertical;
+      padding: 0.5rem 0.65rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 0.9rem;
+      font-family: inherit;
+    }
+    .composer-actions { display: flex; gap: 0.5rem; margin-top: 0.45rem; align-items: center; }
+    .hint { font-size: 0.72rem; color: var(--muted); }
+    details.advanced { margin: 0.5rem 1rem; font-size: 0.75rem; color: var(--muted); }
+    #rawLog {
+      font-family: ui-monospace, monospace;
+      font-size: 0.65rem;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.4rem;
+      max-height: 120px;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>OpenClaw 对话（浏览器 → Java → Gateway）</h1>
+    <div class="toolbar">
+      <button type="button" id="btnConnect">连接</button>
+      <button type="button" id="btnDisconnect" class="secondary" disabled>断开</button>
+      <button type="button" id="btnHistory" class="ghost" disabled>加载历史</button>
+      <span id="connPill">未连接</span>
+    </div>
+    <div class="field-row">
+      <label for="sessionKey">Session Key</label>
+      <input id="sessionKey" type="text" placeholder="连接并成功握手后，可自动填入；也可手动填写" spellcheck="false" />
+    </div>
+    <p class="hint">须与 OpenClaw 中会话一致，常见形如 <code>agent:main:webchat:…</code>。发送使用 Gateway <code>chat.send</code>，回复通过 <code>chat</code> 事件流式展示。</p>
+  </header>
+
+  <div id="chatScroll" aria-live="polite"></div>
+
+  <div id="composer">
+    <textarea id="input" placeholder="输入消息，Enter 发送；Shift+Enter 换行" rows="2"></textarea>
+    <div class="composer-actions">
+      <button type="button" id="btnSend" disabled>发送</button>
+      <span class="hint" id="sendHint"></span>
+    </div>
+  </div>
+
+  <details class="advanced">
+    <summary>调试：最近下行原文</summary>
+    <div id="rawLog"></div>
+  </details>
+
+  <script>
+(function () {
+  var chatScroll = document.getElementById('chatScroll');
+  var btnConnect = document.getElementById('btnConnect');
+  var btnDisconnect = document.getElementById('btnDisconnect');
+  var btnHistory = document.getElementById('btnHistory');
+  var btnSend = document.getElementById('btnSend');
+  var connPill = document.getElementById('connPill');
+  var sessionKeyEl = document.getElementById('sessionKey');
+  var inputEl = document.getElementById('input');
+  var sendHint = document.getElementById('sendHint');
+  var rawLog = document.getElementById('rawLog');
+  var ws = null;
+  var gatewayReady = false;
+  var wsOpen = false;
+  var pending = new Map();
+  var activeRunId = null;
+  var streamingEl = null;
+  var rawLines = [];
+  var sessionKeyHintShown = false;
+
+  function maybeShowSessionKeyHint() {
+    if (sessionKeyHintShown || sessionKey()) return;
+    sessionKeyHintShown = true;
+    system(
+      '未自动填入 Session Key：部分 Gateway 的 hello-ok 不含 mainSessionKey。请打开 OpenClaw Control UI，在会话列表复制当前会话的完整 key 粘贴到上方输入框。'
+    );
+  }
+
+  function uuid() {
+    return crypto.randomUUID();
+  }
+
+  function wsUrl() {
+    var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return proto + '//' + location.host + '/ws/demo';
+  }
+
+  function logRaw(line) {
+    rawLines.push('[' + new Date().toISOString() + '] ' + line);
+    if (rawLines.length > 24) rawLines.shift();
+    rawLog.textContent = rawLines.join('\n');
+    rawLog.scrollTop = rawLog.scrollHeight;
+  }
+
+  function sessionKey() {
+    return sessionKeyEl.value.trim();
+  }
+
+  function system(text) {
+    var d = document.createElement('div');
+    d.className = 'msg system';
+    d.textContent = text;
+    chatScroll.appendChild(d);
+    chatScroll.scrollTop = chatScroll.scrollHeight;
+  }
+
+  function userMsg(text) {
+    var d = document.createElement('div');
+    d.className = 'msg user';
+    d.textContent = text;
+    chatScroll.appendChild(d);
+    chatScroll.scrollTop = chatScroll.scrollHeight;
+  }
+
+  function ensureStreamingBubble() {
+    if (streamingEl && streamingEl.parentNode) return streamingEl;
+    var d = document.createElement('div');
+    d.className = 'msg assistant streaming';
+    var meta = document.createElement('div');
+    meta.className = 'meta';
+    meta.textContent = '助手';
+    d.appendChild(meta);
+    var body = document.createElement('div');
+    body.className = 'body';
+    body.textContent = '';
+    d.appendChild(body);
+    chatScroll.appendChild(d);
+    chatScroll.scrollTop = chatScroll.scrollHeight;
+    streamingEl = d;
+    return d;
+  }
+
+  function extractAssistantText(message) {
+    if (!message || typeof message !== 'object') return null;
+    if (typeof message.text === 'string') return message.text;
+    var c = message.content;
+    if (typeof c === 'string') return c;
+    if (Array.isArray(c)) {
+      var parts = [];
+      for (var i = 0; i < c.length; i++) {
+        var p = c[i];
+        if (p && p.type === 'text' && typeof p.text === 'string') parts.push(p.text);
+      }
+      return parts.length ? parts.join('\n') : null;
+    }
+    return null;
+  }
+
+  function finalizeStreamAsPlain(text) {
+    if (streamingEl) {
+      streamingEl.classList.remove('streaming');
+      var b = streamingEl.querySelector('.body');
+      if (b) b.textContent = text || b.textContent || '';
+      streamingEl = null;
+    } else if (text && text.trim()) {
+      var d = document.createElement('div');
+      d.className = 'msg assistant';
+      var meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.textContent = '助手';
+      d.appendChild(meta);
+      var body = document.createElement('div');
+      body.className = 'body';
+      body.textContent = text;
+      d.appendChild(body);
+      chatScroll.appendChild(d);
+    }
+    chatScroll.scrollTop = chatScroll.scrollHeight;
+  }
+
+  function renderHistoryMessages(messages) {
+    if (!Array.isArray(messages)) return;
+    chatScroll.innerHTML = '';
+    streamingEl = null;
+    activeRunId = null;
+    for (var i = 0; i < messages.length; i++) {
+      var m = messages[i];
+      if (!m || typeof m !== 'object') continue;
+      var role = (typeof m.role === 'string' ? m.role : '').toLowerCase();
+      var text = extractAssistantText(m);
+      if (!text) continue;
+      if (role === 'user') userMsg(text);
+      else if (role === 'assistant') {
+        var d = document.createElement('div');
+        d.className = 'msg assistant';
+        var meta = document.createElement('div');
+        meta.className = 'meta';
+        meta.textContent = '助手';
+        d.appendChild(meta);
+        var body = document.createElement('div');
+        body.className = 'body';
+        body.textContent = text;
+        d.appendChild(body);
+        chatScroll.appendChild(d);
+      }
+    }
+    chatScroll.scrollTop = chatScroll.scrollHeight;
+    system('已加载历史 ' + messages.length + ' 条（仅展示可解析文本）');
+  }
+
+  function tryFillSessionFromHello(payload) {
+    if (sessionKey()) return;
+    if (!payload || typeof payload !== 'object') return;
+    var snap = payload.snapshot;
+    var def = snap && snap.sessionDefaults;
+    if (!def || typeof def !== 'object') return;
+    var key = '';
+    if (typeof def.mainSessionKey === 'string') key = def.mainSessionKey.trim();
+    if (key) {
+      sessionKeyEl.value = key;
+      system('已从 hello-ok 填入 Session Key');
+      return;
+    }
+    var agentId = typeof def.defaultAgentId === 'string' ? def.defaultAgentId.trim() : '';
+    var mainKey = typeof def.mainKey === 'string' ? def.mainKey.trim() : '';
+    if (agentId && mainKey) {
+      key = 'agent:' + agentId + ':' + mainKey;
+      sessionKeyEl.value = key;
+      system('已根据 defaultAgentId + mainKey 组合 Session Key（若不可用请从 Control UI 复制完整 key）');
+    }
+  }
+
+  function isHelloOkPayload(payload) {
+    if (!payload || typeof payload !== 'object') return false;
+    var ty = payload.type;
+    return String(ty) === 'hello-ok';
+  }
+
+  function sendReq(method, params) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return null;
+    var id = uuid();
+    pending.set(id, { method: method });
+    ws.send(JSON.stringify({ type: 'req', id: id, method: method, params: params || {} }));
+    return id;
+  }
+
+  function updatePill() {
+    connPill.className = '';
+    if (!wsOpen) {
+      connPill.textContent = '未连接';
+      return;
+    }
+    if (gatewayReady) {
+      connPill.textContent = 'Gateway 已就绪';
+      connPill.classList.add('ready');
+    } else {
+      connPill.textContent = '已连接后端（等待 Gateway 握手）';
+      connPill.classList.add('ws');
+    }
+  }
+
+  function handleFrame(data) {
+    var t = typeof data === 'object' && data ? data.type : '';
+
+    if (t === 'bridge-status') {
+      gatewayReady = !!data.gatewayHandshakeComplete;
+      if (gatewayReady && data.snapshot) {
+        tryFillSessionFromHello({ snapshot: data.snapshot });
+      }
+      updatePill();
+      btnHistory.disabled = !gatewayReady;
+      btnSend.disabled = !wsOpen || !gatewayReady;
+      sendHint.textContent = gatewayReady ? '' : '等待 hello-ok…';
+      if (gatewayReady) maybeShowSessionKeyHint();
+      return;
+    }
+
+    if (t === 'bridge-error') {
+      system('桥接错误：' + (data.message || ''));
+      return;
+    }
+
+    if (t === 'res' && data.id && pending.has(data.id)) {
+      var p = pending.get(data.id);
+      pending.delete(data.id);
+      if (p.method === 'chat.history' && data.ok && data.payload && Array.isArray(data.payload.messages)) {
+        renderHistoryMessages(data.payload.messages);
+        return;
+      }
+      if (p.method === 'chat.send') {
+        if (!data.ok && data.error) {
+          system('发送失败：' + (data.error.message || data.error.code || ''));
+          activeRunId = null;
+          streamingEl = null;
+          btnSend.disabled = false;
+          sendHint.textContent = '';
+        }
+        return;
+      }
+      if (!data.ok && data.error) {
+        system('请求失败：' + (data.error.message || data.error.code || JSON.stringify(data.error)));
+      }
+      return;
+    }
+
+    if (t === 'res' && data.ok && data.payload && isHelloOkPayload(data.payload)) {
+      tryFillSessionFromHello(data.payload);
+      gatewayReady = true;
+      updatePill();
+      btnHistory.disabled = false;
+      btnSend.disabled = false;
+      sendHint.textContent = '';
+      maybeShowSessionKeyHint();
+      return;
+    }
+
+    if (t === 'event' && data.event === 'chat') {
+      var pl = data.payload || {};
+      var sk = sessionKey();
+      if (sk && pl.sessionKey && pl.sessionKey !== sk) return;
+
+      var st = pl.state;
+      var rid = pl.runId;
+
+      if (rid && activeRunId && rid !== activeRunId) {
+        if (st === 'final') {
+          var fm = extractAssistantText(pl.message);
+          if (fm) {
+            var d = document.createElement('div');
+            d.className = 'msg assistant';
+            d.innerHTML = '<div class="meta">助手（其他运行）</div><div class="body"></div>';
+            d.querySelector('.body').textContent = fm;
+            chatScroll.appendChild(d);
+            chatScroll.scrollTop = chatScroll.scrollHeight;
+          }
+        }
+        return;
+      }
+
+      if (st === 'delta') {
+        var chunk = extractAssistantText(pl.message);
+        if (chunk) {
+          var el = ensureStreamingBubble();
+          el.querySelector('.body').textContent = chunk;
+          chatScroll.scrollTop = chatScroll.scrollHeight;
+        }
+      } else if (st === 'final') {
+        var fin = extractAssistantText(pl.message);
+        if (fin) {
+          finalizeStreamAsPlain(fin);
+        } else if (streamingEl) {
+          finalizeStreamAsPlain(streamingEl.querySelector('.body').textContent);
+        }
+        activeRunId = null;
+        streamingEl = null;
+        sendHint.textContent = '';
+        btnSend.disabled = false;
+      } else if (st === 'aborted' || st === 'error') {
+        finalizeStreamAsPlain(streamingEl ? streamingEl.querySelector('.body').textContent : '');
+        system(st === 'error' ? ('对话错误：' + (pl.errorMessage || '')) : '已中止');
+        activeRunId = null;
+        streamingEl = null;
+        btnSend.disabled = false;
+        sendHint.textContent = '';
+      }
+      return;
+    }
+  }
+
+  function connect() {
+    if (ws && ws.readyState === WebSocket.OPEN) return;
+    gatewayReady = false;
+    sessionKeyHintShown = false;
+    var url = wsUrl();
+    system('正在连接 ' + url + ' …');
+    ws = new WebSocket(url);
+    ws.onopen = function () {
+      wsOpen = true;
+      btnConnect.disabled = true;
+      btnDisconnect.disabled = false;
+      updatePill();
+    };
+    ws.onclose = function () {
+      wsOpen = false;
+      gatewayReady = false;
+      btnConnect.disabled = false;
+      btnDisconnect.disabled = true;
+      btnSend.disabled = true;
+      btnHistory.disabled = true;
+      pending.clear();
+      activeRunId = null;
+      streamingEl = null;
+      updatePill();
+      sendHint.textContent = '';
+      system('WebSocket 已断开');
+    };
+    ws.onerror = function () {
+      system('WebSocket 出错');
+    };
+    ws.onmessage = function (ev) {
+      logRaw(ev.data);
+      try {
+        var data = JSON.parse(ev.data);
+        handleFrame(data);
+      } catch (e) {
+        system('非 JSON 下行：' + String(ev.data).slice(0, 200));
+      }
+    };
+  }
+
+  function sendChat() {
+    var sk = sessionKey();
+    if (!sk) {
+      system('请填写 Session Key');
+      return;
+    }
+    var text = inputEl.value.trim();
+    if (!text) return;
+    if (!gatewayReady || !wsOpen) return;
+
+    userMsg(text);
+    inputEl.value = '';
+
+    var runId = uuid();
+    var reqId = uuid();
+    activeRunId = runId;
+    streamingEl = null;
+    btnSend.disabled = true;
+    sendHint.textContent = '等待回复…';
+
+    pending.set(reqId, { method: 'chat.send' });
+    ws.send(JSON.stringify({
+      type: 'req',
+      id: reqId,
+      method: 'chat.send',
+      params: {
+        sessionKey: sk,
+        message: text,
+        deliver: false,
+        idempotencyKey: runId
+      }
+    }));
+  }
+
+  function loadHistory() {
+    var sk = sessionKey();
+    if (!sk) {
+      system('请填写 Session Key');
+      return;
+    }
+    sendReq('chat.history', { sessionKey: sk, limit: 80 });
+  }
+
+  btnConnect.onclick = connect;
+  btnDisconnect.onclick = function () {
+    if (ws) ws.close();
+    ws = null;
+  };
+  btnHistory.onclick = loadHistory;
+  btnSend.onclick = sendChat;
+  inputEl.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendChat();
+    }
+  });
+
+  updatePill();
+})();
+  </script>
+</body>
+</html>

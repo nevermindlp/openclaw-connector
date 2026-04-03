@@ -1,0 +1,26 @@
+server:
+  port: 8080
+
+openclaw:
+  gateway-url: ws://127.0.0.1:18789/
+  # 留空则从 gateway-url 推导为 http://127.0.0.1:18789，满足 gateway.controlUi Origin 校验
+  gateway-ws-origin: ""
+  token: ${OPENCLAW_GATEWAY_TOKEN:}
+  min-protocol: 3
+  max-protocol: 3
+  client-id: webchat-ui
+  client-version: 0.1.0
+  client-mode: webchat
+  role: operator
+  scopes:
+    - operator.read
+    - operator.write
+    - operator.admin
+  device-state-path: ./data/device-identity.json
+  platform: ""
+  device-family: ""
+  auto-connect: true
+
+logging:
+  level:
+    com.openclaw.connector: INFO
